@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Truss Bridges: Behind the Scenes - 3D Lab</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; background-color: #0ea5e9; color: #f8fafc; font-family: 'Inter', sans-serif; overflow: hidden; }
+        canvas { display: block; }
+        
+        .ui-overlay {
+            position: absolute;
+            top: 30px;
+            left: 30px;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        .controls-container {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 30;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            width: 100%;
+            pointer-events: none;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+            pointer-events: auto;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 8px;
+            padding: 8px;
+            border-radius: 20px;
+        }
+
+        .btn-main {
+            padding: 10px 22px;
+            border-radius: 16px;
+            font-size: 11px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            color: #0f172a;
+        }
+
+        .btn-main.active { background: #f97316; color: white; box-shadow: 0 4px 15px rgba(249, 115, 22, 0.4); }
+        .btn-main:not(.active) { background: rgba(255, 255, 255, 0.6); }
+        .btn-main:hover:not(.active) { background: rgba(255, 255, 255, 0.9); transform: translateY(-2px); }
+
+        .btn-part {
+            padding: 8px 16px;
+            border-radius: 12px;
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            background: rgba(15, 23, 42, 0.8);
+            color: white;
+            border: 1px solid transparent;
+            transition: 0.3s;
+        }
+        .btn-part:hover { background: #f97316; }
+        .btn-part.active { background: #f97316; border-color: white; }
+
+        #loading-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #f8fafc;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading-screen">
+        <div class="text-orange-500 font-black text-5xl mb-2 tracking-tighter animate-pulse">REFINING GEOMETRY...</div>
+        <div class="text-slate-400 text-[11px] font-mono uppercase tracking-[0.5em]">High Precision 3D Model • By Jorge and Juan</div>
+    </div>
+
+    <div class="ui-overlay">
+        <h1 class="text-4xl font-black uppercase tracking-tighter text-slate-900 drop-shadow-sm">Truss Bridges: <span class="text-orange-600">Behind the Scenes</span></h1>
+        <p class="text-slate-700 font-bold tracking-[0.2em] text-[11px] uppercase mt-1">By: Jorge and Juan</p>
+    </div>
+
+    <!-- Removed Analysis Overlay as requested -->
+
+    <div class="controls-container">
+        <!-- Bridge Type Selector -->
+        <div class="glass-panel btn-group">
+            <button id="btn-warren" onclick="changeBridge('warren')" class="btn-main active">Warren Truss</button>
+            <button id="btn-pratt" onclick="changeBridge('pratt')" class="btn-main">Pratt Truss</button>
+            <button id="btn-howe" onclick="changeBridge('howe')" class="btn-main">Howe Truss</button>
+        </div>
+
+        <!-- Part Inspector -->
+        <div class="glass-panel btn-group">
+            <button onclick="inspect('deck')" class="btn-part" id="p-deck">The Deck</button>
+            <button onclick="inspect('topChord')" class="btn-part" id="p-topChord">Top Chord</button>
+            <button onclick="inspect('bottomChord')" class="btn-part" id="p-bottomChord">Bottom Chord</button>
+            <button onclick="inspect('web')" class="btn-part" id="p-web">Web Members</button>
+            <button onclick="inspect('all')" class="btn-part active" id="p-all">Full Structure</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        let scene, camera, renderer, bridgeGroup, water, terrain;
+        let isMouseDown = false;
+        let targetRotationX = 0.25, targetRotationY = 0.6;
+        let lastMouseX = 0, lastMouseY = 0;
+        let currentType = 'warren';
+        let currentPart = 'all';
+
+        const partsMeshes = { deck: [], topChord: [], bottomChord: [], web: [] };
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xa5f3fc); // Sky Blue
+            scene.fog = new THREE.Fog(0xa5f3fc, 100, 600);
+            
+            camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.set(0, 30, 90);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // Dynamic Sun
+            const sun = new THREE.DirectionalLight(0xffffff, 1.3);
+            sun.position.set(60, 120, 60);
+            sun.castShadow = true;
+            scene.add(sun);
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambient);
+
+            createLandscape();
+            bridgeGroup = new THREE.Group();
+            createBridge(currentType);
+            bridgeGroup.position.y = 12;
+            scene.add(bridgeGroup);
+
+            // Interaction events
+            window.addEventListener('mousedown', () => isMouseDown = true);
+            window.addEventListener('mouseup', () => isMouseDown = false);
+            window.addEventListener('mousemove', (e) => {
+                if(isMouseDown) {
+                    targetRotationY += (e.clientX - lastMouseX) * 0.007;
+                    targetRotationX += (e.clientY - lastMouseY) * 0.007;
+                    targetRotationX = Math.max(-0.2, Math.min(Math.PI/2.2, targetRotationX));
+                }
+                lastMouseX = e.clientX;
+                lastMouseY = e.clientY;
+            });
+            window.addEventListener('wheel', (e) => {
+                camera.position.z += e.deltaY * 0.06;
+                camera.position.z = Math.max(40, Math.min(250, camera.position.z));
+            });
+
+            window.addEventListener('resize', onWindowResize);
+            setTimeout(() => document.getElementById('loading-screen').style.display = 'none', 2000);
+            
+            animate();
+        }
+
+        function createLandscape() {
+            // High-detail green terrain
+            const mGeom = new THREE.PlaneGeometry(1500, 1500, 100, 100);
+            const pos = mGeom.attributes.position.array;
+            for (let i = 0; i < pos.length; i += 3) {
+                const x = pos[i];
+                const d = Math.abs(x);
+                if (d > 40) {
+                    pos[i+2] = Math.pow(d - 40, 1.4) * (0.4 + Math.random() * 0.3);
+                } else {
+                    pos[i+2] = Math.random() * 2;
+                }
+            }
+            mGeom.computeVertexNormals();
+            const mMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 1, flatShading: true });
+            terrain = new THREE.Mesh(mGeom, mMat);
+            terrain.rotation.x = -Math.PI / 2;
+            terrain.position.y = -8;
+            terrain.receiveShadow = true;
+            scene.add(terrain);
+
+            // Lush Peaks
+            const addMountain = (x, z, h, color) => {
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(h*1.2, h, 6), new THREE.MeshStandardMaterial({color: color, flatShading: true}));
+                cone.position.set(x, h/2 - 8, z);
+                scene.add(cone);
+            };
+            addMountain(-120, -100, 120, 0x14532d);
+            addMountain(150, -150, 150, 0x166534);
+            addMountain(-180, 80, 90, 0x15803d);
+
+            // Animated River
+            const wGeom = new THREE.PlaneGeometry(80, 1500, 10, 60);
+            const wMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, transparent: true, opacity: 0.8, metalness: 0.2, roughness: 0.1 });
+            water = new THREE.Mesh(wGeom, wMat);
+            water.rotation.x = -Math.PI / 2;
+            water.position.y = -7;
+            scene.add(water);
+
+            // Heavy Abutments
+            const aMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8 });
+            const abutGeom = new THREE.BoxGeometry(25, 60, 30);
+            const abutL = new THREE.Mesh(abutGeom, aMat);
+            abutL.position.set(-58, 0, 0);
+            scene.add(abutL);
+            const abutR = abutL.clone();
+            abutR.position.x = 58;
+            scene.add(abutR);
+        }
+
+        function createBridge(type) {
+            while(bridgeGroup.children.length > 0){ bridgeGroup.remove(bridgeGroup.children[0]); }
+            Object.keys(partsMeshes).forEach(k => partsMeshes[k] = []);
+
+            const len = 90;
+            const segments = 10;
+            const w = 11;
+            const h = 10;
+            const sW = len / segments;
+            const mid = segments / 2;
+
+            const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.9, roughness: 0.1 });
+            const deckMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+
+            // Roadway
+            const road = new THREE.Mesh(new THREE.BoxGeometry(len + 60, 0.8, w + 3), deckMat);
+            road.position.y = h/2 + 0.4;
+            road.receiveShadow = true;
+            bridgeGroup.add(road);
+            partsMeshes.deck.push(road);
+
+            function addBeam(p1, p2, r, partType) {
+                const dist = p1.distanceTo(p2);
+                const geom = new THREE.CylinderGeometry(r, r, dist, 8);
+                const beam = new THREE.Mesh(geom, steelMat.clone());
+                beam.position.copy(p1.clone().add(p2).multiplyScalar(0.5));
+                beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), p2.clone().sub(p1).normalize());
+                beam.castShadow = true;
+                bridgeGroup.add(beam);
+                partsMeshes[partType].push(beam);
+            }
+
+            for (let side = -1; side <= 1; side += 2) {
+                const z = (w/2) * side;
+                const top = [], bot = [];
+                for (let i = 0; i <= segments; i++) {
+                    const x = -len/2 + i * sW;
+                    top.push(new THREE.Vector3(x, h/2, z));
+                    bot.push(new THREE.Vector3(x, -h/2, z));
+                }
+
+                for (let i = 0; i < segments; i++) {
+                    addBeam(top[i], top[i+1], 0.3, 'topChord');
+                    addBeam(bot[i], bot[i+1], 0.3, 'bottomChord');
+                    
+                    if (type === 'warren') {
+                        // Pattern: Zig-zag (V or W shapes)
+                        if (i % 2 === 0) {
+                            addBeam(top[i], bot[i+1], 0.18, 'web');
+                        } else {
+                            addBeam(bot[i], top[i+1], 0.18, 'web');
+                        }
+                        // End verticals for anchor
+                        if (i === 0) addBeam(top[0], bot[0], 0.18, 'web');
+                        if (i === segments - 1) addBeam(top[segments], bot[segments], 0.18, 'web');
+                    } 
+                    else if (type === 'pratt') {
+                        // Pattern: Verticals + Diagonals slanting TOWARDS center node
+                        addBeam(top[i], bot[i], 0.18, 'web');
+                        if (i < mid) {
+                            addBeam(top[i+1], bot[i], 0.18, 'web'); // Converging
+                        } else {
+                            addBeam(top[i], bot[i+1], 0.18, 'web'); // Converging
+                        }
+                    } 
+                    else if (type === 'howe') {
+                        // Pattern: Verticals + Diagonals slanting AWAY from center node
+                        addBeam(top[i], bot[i], 0.18, 'web');
+                        if (i < mid) {
+                            addBeam(top[i], bot[i+1], 0.18, 'web'); // Diverging
+                        } else {
+                            addBeam(top[i+1], bot[i], 0.18, 'web'); // Diverging
+                        }
+                    }
+                }
+                // Final vertical for non-warren types
+                if (type !== 'warren') addBeam(top[segments], bot[segments], 0.18, 'web');
+            }
+
+            // Cross reinforcement
+            for (let i = 0; i <= segments; i++) {
+                const x = -len/2 + i * sW;
+                addBeam(new THREE.Vector3(x, h/2, -w/2), new THREE.Vector3(x, h/2, w/2), 0.25, 'topChord');
+                addBeam(new THREE.Vector3(x, -h/2, -w/2), new THREE.Vector3(x, -h/2, w/2), 0.25, 'bottomChord');
+            }
+
+            applyHighlight();
+        }
+
+        function changeBridge(type) {
+            currentType = type;
+            document.querySelectorAll('.btn-main').forEach(b => b.classList.remove('active'));
+            document.getElementById('btn-' + type).classList.add('active');
+            createBridge(type);
+        }
+
+        function inspect(part) {
+            currentPart = part;
+            document.querySelectorAll('.btn-part').forEach(b => b.classList.remove('active'));
+            document.getElementById('p-' + part).classList.add('active');
+            applyHighlight();
+        }
+
+        function applyHighlight() {
+            Object.keys(partsMeshes).forEach(key => {
+                partsMeshes[key].forEach(m => {
+                    if (currentPart === 'all' || currentPart === key) {
+                        m.material.opacity = 1.0;
+                        m.material.transparent = false;
+                        if (currentPart !== 'all') {
+                            m.material.emissive.setHex(0xf97316);
+                            m.material.emissiveIntensity = 0.9;
+                        } else {
+                            m.material.emissive.setHex(0x000000);
+                        }
+                    } else {
+                        m.material.opacity = 0.08;
+                        m.material.transparent = true;
+                        m.material.emissive.setHex(0x000000);
+                    }
+                });
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const timeElapsed = Date.now() * 0.002;
+
+            if(water) {
+                const posArr = water.geometry.attributes.position.array;
+                for (let i = 0; i < posArr.length; i += 3) {
+                    posArr[i+2] = Math.sin(posArr[i] * 0.15 + timeElapsed) * 0.45;
+                }
+                water.geometry.attributes.position.needsUpdate = true;
+            }
+
+            bridgeGroup.rotation.y += (targetRotationY - bridgeGroup.rotation.y) * 0.07;
+            bridgeGroup.rotation.x += (targetRotationX - bridgeGroup.rotation.x) * 0.07;
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
